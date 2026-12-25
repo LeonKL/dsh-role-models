@@ -1,0 +1,58 @@
+{
+  "name": "dsh-role-models",
+  "version": "1.0.0",
+  "description": "Role model configuration page and per-session daily/coding mode switch for DeepSeek Harness, with configurable main, daily, executor, and reviewer routes.",
+  "license": "MIT",
+  "author": "LeonKL",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LeonKL/dsh-role-models.git"
+  },
+  "homepage": "https://github.com/LeonKL/dsh-role-models#readme",
+  "bugs": {
+    "url": "https://github.com/LeonKL/dsh-role-models/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "role-models",
+    "agent-preset"
+  ],
+  "type": "module",
+  "engines": {
+    "dsh": "^0.3.0-rc.5"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "scripts/validate.mjs",
+    "README.md",
+    "LICENSE",
+    "icon.svg"
+  ],
+  "scripts": {
+    "build": "node --check index.js && node --check client.js && node scripts/validate.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

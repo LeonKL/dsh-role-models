@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Role model configuration",
+    "description": "Adds a sidebar page for the main, executor, reviewer, and daily models. The main and daily models are stored separately (main defaults to magpie-anthropic / group/glm-5.4; daily to the DeepSeek V4.1 Flash auto group) and never write DSH agent-default-model or modify each other. Switching daily and coding mode also switches the current session model. New sessions start with team collaboration enabled."
+  }
+}

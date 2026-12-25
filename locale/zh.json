@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "角色模型配置",
+    "description": "在左侧栏打开角色模型页，管理主控、执行、复核与日常模型。主控与日常模型各自独立存储（主控默认 magpie-anthropic / group/glm-5.4，日常默认 DeepSeek V4.1 Flash auto 组），不写 DSH 的 agent-default-model，也不会互相修改。切换日常/编码模式时同步当前会话模型。新会话默认开启团体协作。"
+  }
+}
