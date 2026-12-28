@@ -30,11 +30,13 @@ window.__ModuleLoader__.load({
         savedRow: '已保存', failedRow: '未保存', failure: '读取失败', saveFailed: '保存请求失败',
         noModels: '该供应商没有可用模型', providerFailure: '部分供应商读取失败',
         unsaved: '有未保存的修改',
+        legacyNotice: '发现旧版的执行和复核模型设置。载入后请核对，点击「保存配置」后生效。',
+        loadLegacy: '载入旧版设置',
         discardConfirm: '有未保存的修改，确定丢弃吗？',
         readbackFailed: '配置写入后重新读取失败',
         modeCoding: '编码',
         modeDaily: '日常',
-        modeCodingHint: '编码：当前会话切到 GLM 主控（max），多角色协作（Kimi 执行 · DeepSeek 复核）',
+        modeCodingHint: '切换到编码主控，由执行器实现，复核器独立检查',
         modeDailyHint: '日常：当前会话切到日常模型，并开启团体协作',
         modeSwitchFailed: '模式切换失败',
         teamEnableFailed: '模型已切换，但开启团体协作失败：',
@@ -54,11 +56,13 @@ window.__ModuleLoader__.load({
         savedRow: 'Saved', failedRow: 'Not saved', failure: 'Load failed', saveFailed: 'Save request failed',
         noModels: 'No models are available for this provider', providerFailure: 'Some providers could not be read',
         unsaved: 'You have unsaved changes',
+        legacyNotice: 'Previous executor and reviewer settings are available. Load and check them, then save to apply.',
+        loadLegacy: 'Load previous settings',
         discardConfirm: 'Discard your unsaved changes?',
         readbackFailed: 'The configuration was written, but reading it back failed',
         modeCoding: 'Code',
         modeDaily: 'Daily',
-        modeCodingHint: 'Coding: switch this session to the GLM lead (max) with Kimi worker and DeepSeek reviewer',
+        modeCodingHint: 'Switch to the coding lead with an executor and an independent reviewer',
         modeDailyHint: 'Daily: switch this session to the daily model and enable team collaboration',
         modeSwitchFailed: 'Mode switch failed',
         teamEnableFailed: 'The model was switched, but enabling team collaboration failed: ',
@@ -197,6 +201,7 @@ window.__ModuleLoader__.load({
     function RoleModelPage() {
       const [roles, setRoles] = useState(initialRoles)
       const [baselineRoles, setBaselineRoles] = useState(initialRoles)
+      const [legacyRoles, setLegacyRoles] = useState(null)
       const [groups, setGroups] = useState([])
       const [failures, setFailures] = useState([])
       const [status, setStatus] = useState('loading')
@@ -217,6 +222,7 @@ window.__ModuleLoader__.load({
           if (!active) return
           setRoles(snapshot.roles)
           setBaselineRoles(snapshot.roles)
+          setLegacyRoles(snapshot.legacyRoles ?? null)
           setGroups(snapshot.groups)
           setFailures(snapshot.failures)
           setDirty(false)
@@ -230,8 +236,8 @@ window.__ModuleLoader__.load({
         return () => { active = false }
       }, [revision])
 
-      const changeRole = (role, next) => {
-        const updated = { ...roles, [role]: next }
+      const changeRoles = changes => {
+        const updated = { ...roles, ...changes }
         setRoles(updated)
         setDirty(JSON.stringify(updated) !== JSON.stringify(baselineRoles))
         setResult(null)
@@ -247,6 +253,7 @@ window.__ModuleLoader__.load({
             setGroups(next.snapshot.groups)
             setFailures(next.snapshot.failures)
             setBaselineRoles(next.snapshot.roles)
+            setLegacyRoles(next.snapshot.legacyRoles ?? null)
           }
           if (next.ok) {
             if (next.snapshot !== null) setRoles(next.snapshot.roles)
@@ -273,6 +280,9 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'dsh-role-button', disabled: busy, onClick: () => { if (confirmDiscard()) setRevision(value => value + 1) } }, translate('reload')))),
           error !== '' && h('div', { className: 'dsh-role-notice', 'data-kind': 'error', role: 'alert' },
             h('strong', null, errorKind === 'load' ? translate('failure') : translate('saveFailed')), ` ${error}`),
+          legacyRoles && !dirty && status === 'ready' && h('div', { className: 'dsh-role-notice' },
+            translate('legacyNotice'), ' ',
+            h('button', { type: 'button', className: 'dsh-role-button', onClick: () => changeRoles(legacyRoles) }, translate('loadLegacy'))),
           failures.length > 0 && h('div', { className: 'dsh-role-notice', 'data-kind': 'error' },
             h('p', null, translate('providerFailure')),
             h('ul', { className: 'dsh-role-result' }, failures.map(failure => h('li', { key: failure.id }, h('strong', null, failure.name), h('span', null, failure.message))))),
@@ -285,7 +295,8 @@ window.__ModuleLoader__.load({
             }))),
           status === 'loading' && h('p', { className: 'dsh-role-notice' }, translate('loading')),
           (groups.length > 0 || status === 'loading') && h('div', { className: 'dsh-role-list' }, ROLE_ORDER.map(role => h(RoleCard, {
-            key: role, role, value: roles[role], groups, disabled: busy || groups.length === 0, onChange: changeRole, t: translate,
+            key: role, role, value: roles[role], groups, disabled: busy || groups.length === 0,
+            onChange: (key, value) => changeRoles({ [key]: value }), t: translate,
           }))),
           h('footer', { className: 'dsh-role-footer' },
             dirty && h('span', { className: 'dsh-role-dirty' }, translate('unsaved')),

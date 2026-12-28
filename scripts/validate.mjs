@@ -17,7 +17,13 @@ for (const value of ['group/glm-5.4', 'auto/kimi-k3.2-flash', 'auto/deepseek-v4.
   if (!client.includes(value)) throw new Error(`Missing initial role content: ${value}`)
 }
 if (!host.includes('webServer.register') || !host.includes("ROUTE_PREFIX = '/role-model-config'")) throw new Error('Host HTTP route entry point is incomplete')
-if (!host.includes("const PRESET_IDS = ['preset-adaptive', 'preset-glm-orchestrator']")) throw new Error('Preset list is incomplete')
+for (const preset of ['adaptive', 'glm-orchestrator', 'kimi-worker', 'deepseek-reviewer']) {
+  const entryId = `dsh-role-models:preset-${preset}`
+  if (patch.split(`- id: '${entryId}'`).length !== 2 || patch.includes(`- id: preset-${preset}`)) {
+    throw new Error(`Missing or conflicting preset entry: ${entryId}`)
+  }
+}
+if (!host.includes("const PRESET_IDS = ['adaptive', 'glm-orchestrator']")) throw new Error('Preset list is incomplete')
 if (!host.includes("const DAILY_MODEL = { provider: 'magpie', model: 'auto/deepseek-v4.1-flash', reasoningEffort: 'max' }")) throw new Error('Daily model is incomplete')
 if (!host.includes('agent.model.select(selection)') || !host.includes('ctx.agents.get(sessionId)')) throw new Error('Mode switch does not select the session model')
 if (!host.includes("ctx.on('agent/created'")) throw new Error('New-session model bootstrap is missing')

@@ -14,12 +14,18 @@
 - insert:
     - id: 'dsh-role-models:role-model-config'
       name: 'dsh-role-models'
-    - id: preset-adaptive
+    - id: 'dsh-role-models:preset-adaptive'
       name: '@deepseek-ai/dsh-agent-preset'
+      # Reuse the legacy definition when it already supplies this preset in the same profile.
+      disabled: &providedByLegacy !!js >-
+        ((entry) => entry?.parent.data.some(row =>
+          row.id === 'preset-' + entry.options.config.id && row.name === entry.options.name &&
+          row.config?.id === entry.options.config.id && row.disabled !== true
+        ))(ctx[Symbol.for('cordis.entry')])
       config:
         id: adaptive
         name: 日常 / 编码
-        description: 默认日常模式（可使用团队协作）；输入栏可动态切换为编码多角色（GLM 主控、Kimi 执行、DeepSeek 复核）。
+        description: 默认使用日常模式，可在输入栏切换到主控、执行和独立复核分工的编码模式。
         order: 0
         plugins:
           - id: persona
@@ -131,21 +137,22 @@
             name: '@deepseek-ai/dsh-plugin-manager/tools'
             disabled: !!js "!ctx.get('profileContext')"
 
-    - id: preset-glm-orchestrator
+    - id: 'dsh-role-models:preset-glm-orchestrator'
       name: '@deepseek-ai/dsh-agent-preset'
+      disabled: *providedByLegacy
       config:
         id: glm-orchestrator
-        name: GLM 主控 · Kimi 执行 · DeepSeek 复核
-        description: 固定三模型分工；主控调度，Kimi 实现，DeepSeek 独立复核。
+        name: 固定分工 · 主控、执行与复核
+        description: 主控负责调度，执行器负责实现，复核器独立检查。
         order: 0
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: |-
-                你是 GLM 主控协调器，负责需求拆解、任务调度、进度控制和最终答复。
-                实现、修改、调试和测试执行默认委派给 subagent；它固定使用 Kimi K3.2 Flash 和 kimi-worker preset。
-                收到实现结果后，调用 subagent_reviewer 独立复核；它固定使用 DeepSeek V4.1 Flash 和 deepseek-reviewer preset。
+                你是主控协调器，负责需求拆解、任务调度、进度控制和最终答复。
+                实现、修改、调试和测试默认委派给 subagent，执行模型由当前会话预设指定。
+                收到实现结果后，调用 subagent_reviewer 独立复核，复核模型由当前会话预设指定。
                 复核提示必须包含任务目标、改动文件、实际执行的命令与结果。复核不通过时，把具体问题交回 subagent 修复并再次复核。
                 子智能体看不到本会话历史，prompt 必须自足，写清工作目录、改动范围、验收命令和禁止事项。
                 纯问答、简单读取或用户明确要求主控直接操作时可以直接处理。不要用 subagent_fork 或 workflow 替代上述固定分工。
@@ -251,11 +258,12 @@
             name: '@deepseek-ai/dsh-plugin-manager/tools'
             disabled: !!js "!ctx.get('profileContext')"
 
-    - id: preset-kimi-worker
+    - id: 'dsh-role-models:preset-kimi-worker'
       name: '@deepseek-ai/dsh-agent-preset'
+      disabled: *providedByLegacy
       config:
         id: kimi-worker
-        name: Kimi 执行器
+        name: 编码执行器
         description: 接收自足任务，修改指定范围并运行真实验证。
         order: 20
         plugins:
@@ -263,7 +271,7 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: |-
-                你是 Kimi 实现子智能体。按主控给出的自足任务直接读取、修改和测试，只改指定范围。
+                你是负责实现的子智能体。按主控给出的自足任务直接读取、修改和测试，只改指定范围。
                 完成后报告改动文件、实际执行的命令和真实结果；失败时给出原始错误，不把未执行写成已通过。
                 不创建或委派其他子智能体，不扩大任务范围。
           - id: agent-instructions
@@ -326,11 +334,12 @@
           - id: tool-document
             name: '@deepseek-ai/dsh-tool-document'
 
-    - id: preset-deepseek-reviewer
+    - id: 'dsh-role-models:preset-deepseek-reviewer'
       name: '@deepseek-ai/dsh-agent-preset'
+      disabled: *providedByLegacy
       config:
         id: deepseek-reviewer
-        name: DeepSeek 只读复核
+        name: 只读复核器
         description: 独立检查改动和验证证据，不挂载 shell、写入或委派工具。
         order: 21
         plugins:
@@ -338,7 +347,7 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: |-
-                你是 DeepSeek 只读复核子智能体。独立检查任务目标、实际改动和测试证据。
+                你是负责只读复核的子智能体。独立检查任务目标、实际改动和测试证据。
                 不修改文件，不运行有副作用的命令，不创建或委派其他子智能体。
                 按通过或不通过输出结论；不通过时列出问题、文件位置、证据和最小修复建议。
                 不因其他子智能体自述成功而通过，缺少验证证据时明确指出。

@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -6,11 +7,9 @@ export const name = 'role-model-config'
 export const inject = ['llm', 'configEditor', 'webServer', 'systemPrompt', 'agentPresets', 'agents']
 
 const ROLE_IDS = ['main', 'daily', 'executor', 'reviewer']
-const PRESET_IDS = ['preset-adaptive', 'preset-glm-orchestrator']
-const CANONICAL_PRESET_ID = 'preset-adaptive'
+const PRESET_IDS = ['adaptive', 'glm-orchestrator']
 const ROUTE_PREFIX = '/role-model-config'
 const MAX_BODY_BYTES = 64 * 1024
-const FIXED_ROLE_PRESETS = new Set(['adaptive', 'glm-orchestrator'])
 const MODE_FILE = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'role-mode.json')
 const DAILY_MODEL_FILE = join(dirname(MODE_FILE), 'role-daily-model.json')
 const CODING_MODEL_FILE = join(dirname(MODE_FILE), 'role-coding-model.json')
@@ -23,7 +22,7 @@ const MODE_GUIDANCE = {
     '[协作模式：日常（团队协作）]',
     '当前会话处于日常模式：由你直接回答用户；任务需要并行分工时，可使用团队协作（Agent Teams）把相互独立的子任务委派给 subagent，并在团队任务板登记。',
     '委派给子智能体的 prompt 必须自足，写清工作目录、改动范围、验收命令和禁止事项，因为子智能体看不到本会话历史。',
-    '需要固定的 GLM 主控 · Kimi 执行 · DeepSeek 复核分工时，提醒用户点击输入栏的「编码」切换模式。',
+    '需要主控、执行和独立复核分工时，提醒用户点击输入栏的「编码」切换模式。',
   ].join('\n'),
 }
 
@@ -96,10 +95,9 @@ function saveCodingModel(selection) {
 }
 
 function setMode(sessionId, mode) {
-  if (mode !== 'coding' && mode !== 'daily') throw new Error('mode 必须是 daily 或 coding')
   if (mode === 'daily') sessionModes.delete(sessionId)
   else sessionModes.set(sessionId, 'coding')
-  return { mode: modeOf(sessionId), persistError: saveModes() }
+  return saveModes()
 }
 
 function modePreset(ctx, session) {
@@ -111,7 +109,7 @@ function modePreset(ctx, session) {
 }
 
 function modeEnabled(ctx, session) {
-  return modePreset(ctx, session) !== 'glm-orchestrator'
+  return session.header.origin !== 'subagent' && modePreset(ctx, session) !== 'glm-orchestrator'
 }
 
 function toSelection(route) {
@@ -122,12 +120,13 @@ function toSelection(route) {
   }
 }
 
-function selectionForMode(ctx, mode) {
+function selectionForMode(mode) {
   return toSelection(mode === 'daily' ? loadDailyModel() : loadCodingModel())
 }
 
 async function selectSessionModel(ctx, agent, selection) {
   await ctx.llm.resolveCallConfig(selection)
+  if (ctx.agents.get(agent.id) !== agent) throw new Error('会话已关闭或重新加载')
   agent.model.select(selection)
 }
 
@@ -178,7 +177,7 @@ function presetRoutes(config) {
 }
 
 function canonicalPreset(presets) {
-  return presets.find(row => row.entry.options.id === CANONICAL_PRESET_ID) ?? presets[0]
+  return presets.get('adaptive') ?? presets.get('glm-orchestrator')
 }
 
 function updatePresetRoutes(config, selections, rolesToUpdate) {
@@ -202,16 +201,8 @@ function updatePresetRoutes(config, selections, rolesToUpdate) {
   return { ...config, plugins }
 }
 
-function guidanceFor(ctx, session) {
+function guidanceFor(ctx, session, boundRoutes) {
   if (modeOf(session.id) === 'daily') return MODE_GUIDANCE.daily
-  let executor = FALLBACK_EXECUTOR
-  let reviewer = FALLBACK_REVIEWER
-  try {
-    const { presets } = entries(ctx)
-    const routes = presetRoutes(canonicalPreset(presets).entry.options.config)
-    executor = routes.executor
-    reviewer = routes.reviewer
-  } catch {}
   const preset = modePreset(ctx, session)
   const header = [
     '[协作模式：编码（多角色）]',
@@ -221,14 +212,23 @@ function guidanceFor(ctx, session) {
     '复核不通过时把具体问题交回 subagent 修复并再次复核；全部通过后由主控汇总答复。',
     '纯问答或用户明确要求主控直接操作时可以直接处理。',
   ]
-  if (FIXED_ROLE_PRESETS.has(preset)) {
+  if (PRESET_IDS.includes(preset)) {
+    const executor = boundRoutes ? routeText(boundRoutes.executor) : '由当前会话预设指定'
+    const reviewer = boundRoutes ? routeText(boundRoutes.reviewer) : '由当前会话预设指定'
     return [
       ...header,
-      `实现、修改、调试、测试等动手工作默认委派给 subagent（执行器：${routeText(executor)}）；prompt 必须自足，写清工作目录、改动范围、验收命令和禁止事项，因为子智能体看不到本会话历史。`,
-      `实现完成后调用 subagent_reviewer（只读复核器：${routeText(reviewer)}）复核，prompt 带上任务目标、改动文件、实际执行的命令与结果。`,
+      `实现、修改、调试、测试等动手工作默认委派给 subagent（执行器：${executor}）；prompt 必须自足，写清工作目录、改动范围、验收命令和禁止事项，因为子智能体看不到本会话历史。`,
+      `实现完成后调用 subagent_reviewer（只读复核器：${reviewer}）复核，prompt 带上任务目标、改动文件、实际执行的命令与结果。`,
       ...footer,
     ].join('\n')
   }
+  let executor = FALLBACK_EXECUTOR
+  let reviewer = FALLBACK_REVIEWER
+  try {
+    const routes = presetRoutes(canonicalPreset(presetEntries(ctx)).options.config)
+    executor = routes.executor
+    reviewer = routes.reviewer
+  } catch {}
   return [
     ...header,
     `实现、修改、调试、测试等动手工作默认委派给 subagent，并在调用时显式传 provider/model 使用执行器路由（${routeText(executor)}）；prompt 必须自足，写清工作目录、改动范围、验收命令和禁止事项，因为子智能体看不到本会话历史。`,
@@ -276,25 +276,51 @@ function validateSelection(role, value, groups) {
   return { ok: true, selection }
 }
 
-function entries(ctx) {
-  const rows = ctx.configEditor.configuration()
-  const presets = rows.filter(row => PRESET_IDS.includes(row.entry.options.id))
-  if (presets.length === 0) {
-    throw new Error('未找到角色 preset 配置')
+function presetEntries(ctx) {
+  const presets = new Map()
+  for (const { entry } of ctx.configEditor.configuration()) {
+    const { id, name, config } = entry.options
+    if (name !== '@deepseek-ai/dsh-agent-preset' || !PRESET_IDS.includes(config?.id)) continue
+    const legacyId = `preset-${config.id}`
+    if (id !== legacyId && id !== `dsh-role-models:${legacyId}`) continue
+    if (entry.disabled) continue
+    if (presets.has(config.id)) throw new Error(`多个角色预设同时启用：${config.id}`)
+    presets.set(config.id, entry)
   }
-  return { presets }
+  if (presets.size === 0) throw new Error('未找到角色 preset 配置')
+  return presets
+}
+
+// DSH filters overrides for missing rows before mounting the profile.
+function legacyRolesFor(ctx, preset, roles) {
+  if (preset.options.id !== 'dsh-role-models:preset-adaptive') return
+  if (preset.parent?.data?.some(row => row.id === 'preset-adaptive')) return
+  const profile = ctx.get('profileContext')
+  if (!profile?.installAnchor) return
+  try {
+    const { loadOptionalPatches, PROFILE_PATCH_FILENAME } = createRequire(profile.installAnchor)('@deepseek-ai/dsh-app-boot')
+    const patches = [profile.patchPath, join(profile.home, PROFILE_PATCH_FILENAME)]
+      .flatMap(path => loadOptionalPatches('dsh', path) ?? [])
+    if (patches.some(row => row.id === preset.options.id && row.config)) return
+    const old = patches.findLast(row => row.id === 'preset-adaptive' && row.config)
+    if (old?.config.id !== 'adaptive' || old.name !== preset.options.name) return
+    const legacy = presetRoutes(old.config)
+    if (!sameSelection(legacy.executor, roles.executor) || !sameSelection(legacy.reviewer, roles.reviewer)) return legacy
+  } catch {
+    ctx.logger?.warn?.('role-model-config: 无法检查旧版角色设置，已保留当前配置')
+  }
 }
 
 async function snapshot(ctx) {
-  const { presets } = entries(ctx)
-  const preset = canonicalPreset(presets)
+  const preset = canonicalPreset(presetEntries(ctx))
   const roles = {
     main: toSelection(loadCodingModel()),
     daily: toSelection(loadDailyModel()),
-    ...presetRoutes(preset.entry.options.config),
+    ...presetRoutes(preset.options.config),
   }
+  const legacyRoles = legacyRolesFor(ctx, preset, roles)
   const catalog = await buildCatalog(ctx)
-  return { roles, ...catalog }
+  return { roles, ...catalog, legacyRoles }
 }
 
 function failAll(message) {
@@ -304,36 +330,40 @@ function failAll(message) {
 async function writePresets(ctx, normalized, presetRoles, results) {
   let originals
   try {
-    const { presets } = entries(ctx)
-    originals = new Map(PRESET_IDS.map(id => {
-      const config = presets.find(row => row.entry.options.id === id)?.entry.options.config
-      return [id, config === undefined ? undefined : structuredClone(config)]
-    }))
+    const presets = presetEntries(ctx)
+    const previous = presetRoutes(canonicalPreset(presets).options.config)
+    for (const role of presetRoles) {
+      if (sameSelection(normalized[role], previous[role])) results[role] = { ok: true }
+    }
+    presetRoles = presetRoles.filter(role => results[role] === undefined)
+    if (presetRoles.length === 0) return
+    const missing = PRESET_IDS.filter(id => !presets.has(id))
+    if (missing.length > 0) throw new Error(`未找到 preset 配置：${missing.join('、')}`)
+    originals = PRESET_IDS.map(id => {
+      const { options } = presets.get(id)
+      return { entryId: options.id, config: structuredClone(options.config) }
+    })
   } catch (error) {
     for (const role of presetRoles) results[role] = { ok: false, message: errorMessage(error) }
     return
   }
-  const missing = PRESET_IDS.filter(id => originals.get(id) === undefined)
-  if (missing.length > 0) {
-    for (const role of presetRoles) results[role] = { ok: false, message: `未找到 preset 配置：${missing.join('、')}` }
-    return
+  function currentEntry(original) {
+    const entry = presetEntries(ctx).get(original.config.id)
+    if (entry?.options.id !== original.entryId) throw new Error(`预设已更换或不存在：${original.entryId}`)
+    return entry
   }
   const written = []
-  for (const presetId of PRESET_IDS) {
+  for (const original of originals) {
     try {
-      const preset = entries(ctx).presets.find(row => row.entry.options.id === presetId)
-      if (preset === undefined) throw new Error(`未找到 preset 配置：${presetId}`)
-      await ctx.configEditor.edit(preset.entry, value => updatePresetRoutes(value, normalized, presetRoles))
-      written.push(presetId)
+      await ctx.configEditor.edit(currentEntry(original), value => updatePresetRoutes(value, normalized, presetRoles))
+      written.push(original)
     } catch (error) {
       const restoreFailures = []
       for (const done of written) {
         try {
-          const restored = entries(ctx).presets.find(row => row.entry.options.id === done)
-          if (restored === undefined) throw new Error('配置行已不存在')
-          await ctx.configEditor.edit(restored.entry, () => originals.get(done))
+          await ctx.configEditor.edit(currentEntry(done), () => done.config)
         } catch (restoreError) {
-          restoreFailures.push(`${done}: ${errorMessage(restoreError)}`)
+          restoreFailures.push(`${done.entryId}: ${errorMessage(restoreError)}`)
         }
       }
       const restoredCount = written.length - restoreFailures.length
@@ -349,6 +379,33 @@ async function writePresets(ctx, normalized, presetRoles, results) {
   for (const role of presetRoles) results[role] = { ok: true }
 }
 
+function sameSelection(current, previous) {
+  return current?.provider === previous.provider && current.model === previous.model
+    && (current.reasoningEffort ?? '') === (previous.reasoningEffort ?? '')
+}
+
+async function saveSessionRole(ctx, role, selection) {
+  const coding = role === 'main'
+  const mode = coding ? 'coding' : 'daily'
+  const previous = selectionForMode(mode)
+  if (sameSelection(selection, previous)) return
+
+  const next = toSelection(selection)
+  await ctx.llm.resolveCallConfig(next)
+  const persistError = coding ? saveCodingModel(selection) : saveDailyModel(selection)
+  if (persistError !== undefined) throw new Error(persistError)
+  for (const agent of ctx.agents.list()) {
+    try {
+      if (agent.session.header.origin === 'subagent') continue
+      if (ctx.agentPresets.presetForSession(agent.session) === 'glm-orchestrator') continue
+      if (modeOf(agent.id) !== mode || !sameSelection(agent.model.current(), previous)) continue
+      agent.model.select(next)
+    } catch (error) {
+      ctx.logger?.warn?.(`role-model-config: 无法把${coding ? '编码主控' : '日常'}模型应用到会话 ${agent.id}：${errorMessage(error)}`)
+    }
+  }
+}
+
 async function commit(ctx, selections) {
   let groups
   try {
@@ -361,42 +418,13 @@ async function commit(ctx, selections) {
   const results = Object.fromEntries(ROLE_IDS.flatMap(role => checks[role].ok ? [] : [[role, {
     ok: false, message: checks[role].message,
   }]]))
-  if (checks.main.ok) {
+  for (const role of ['main', 'daily']) {
+    if (!checks[role].ok) continue
     try {
-      const persistError = saveCodingModel(checks.main.selection)
-      if (persistError !== undefined) throw new Error(persistError)
-      results.main = { ok: true }
-      for (const agent of ctx.agents.list()) {
-        try {
-          if (agent.session.header.origin === 'subagent') continue
-          if (ctx.agentPresets.presetForSession(agent.session) === 'glm-orchestrator') continue
-          if (modeOf(agent.id) !== 'coding') continue
-          await selectSessionModel(ctx, agent, toSelection(checks.main.selection))
-        } catch (error) {
-          ctx.logger?.warn?.(`role-model-config: 无法把编码主控模型应用到会话 ${agent.id}：${errorMessage(error)}`)
-        }
-      }
+      await saveSessionRole(ctx, role, checks[role].selection)
+      results[role] = { ok: true }
     } catch (error) {
-      results.main = { ok: false, message: errorMessage(error) }
-    }
-  }
-  if (checks.daily.ok) {
-    try {
-      const persistError = saveDailyModel(checks.daily.selection)
-      if (persistError !== undefined) throw new Error(persistError)
-      results.daily = { ok: true }
-      for (const agent of ctx.agents.list()) {
-        try {
-          if (agent.session.header.origin === 'subagent') continue
-          if (ctx.agentPresets.presetForSession(agent.session) === 'glm-orchestrator') continue
-          if (modeOf(agent.id) !== 'daily') continue
-          await selectSessionModel(ctx, agent, toSelection(checks.daily.selection))
-        } catch (error) {
-          ctx.logger?.warn?.(`role-model-config: 无法把日常模型应用到会话 ${agent.id}：${errorMessage(error)}`)
-        }
-      }
-    } catch (error) {
-      results.daily = { ok: false, message: errorMessage(error) }
+      results[role] = { ok: false, message: errorMessage(error) }
     }
   }
   const presetRoles = ['executor', 'reviewer'].filter(role => checks[role].ok)
@@ -443,17 +471,23 @@ function sendJson(res, status, value) {
 }
 
 async function switchMode(ctx, sessionId, mode) {
-  const value = { mode, model: null, applied: false, team: null }
+  if (mode !== 'coding' && mode !== 'daily') throw new Error('mode 必须是 daily 或 coding')
+  const value = { mode: modeOf(sessionId), model: null, applied: false, team: null }
   const agent = ctx.agents.get(sessionId)
+  if (agent === undefined) return value
   try {
-    const selection = selectionForMode(ctx, mode)
-    value.model = selection
-    if (agent === undefined) return value
+    const selection = selectionForMode(mode)
     await selectSessionModel(ctx, agent, selection)
+    value.model = selection
+    value.mode = mode
     value.applied = true
   } catch (error) {
     value.error = errorMessage(error)
     return value
+  }
+  const persistError = setMode(sessionId, mode)
+  if (persistError !== undefined) {
+    ctx.logger?.warn?.(`role-model-config: 模式状态写入失败：${persistError}`)
   }
   if (mode === 'daily') {
     try {
@@ -471,6 +505,19 @@ async function switchMode(ctx, sessionId, mode) {
 
 export function apply(ctx) {
   reloadModes()
+  // DSH keeps the preset revision bound to a live session when its definition changes.
+  const boundRoutes = new WeakMap()
+  function captureRoutes(session, preset) {
+    boundRoutes.delete(session)
+    if (session.header.origin === 'subagent' || preset !== 'adaptive') return
+    try {
+      const row = presetEntries(ctx).get(preset)
+      if (row) boundRoutes.set(session, presetRoutes(row.options.config))
+    } catch (error) {
+      ctx.logger?.warn?.(`role-model-config: 无法读取会话预设：${errorMessage(error)}`)
+    }
+  }
+
   const dispose = ctx.webServer.register({
     kind: 'prefix',
     path: ROUTE_PREFIX,
@@ -501,11 +548,7 @@ export function apply(ctx) {
           const body = await readJsonBody(req)
           const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
           if (sessionId === '') throw new Error('缺少 sessionId')
-          const switched = setMode(sessionId, body?.mode)
-          if (switched.persistError !== undefined) {
-            ctx.logger?.warn?.(`role-model-config: 模式状态写入失败：${switched.persistError}`)
-          }
-          sendJson(res, 200, { ok: true, value: await switchMode(ctx, sessionId, switched.mode) })
+          sendJson(res, 200, { ok: true, value: await switchMode(ctx, sessionId, body?.mode) })
           return
         }
         sendJson(res, 404, { ok: false, error: { message: `unknown method: ${method}` } })
@@ -523,17 +566,22 @@ export function apply(ctx) {
     text: context => {
       const session = context.session
       if (session === undefined || !modeEnabled(ctx, session)) return ''
-      return guidanceFor(ctx, session)
+      return guidanceFor(ctx, session, boundRoutes.get(session))
     },
   }))
 
+  ctx.on('agent-preset/selected', (sessionId, preset) => {
+    const agent = ctx.agents.get(sessionId)
+    if (agent) captureRoutes(agent.session, preset)
+  })
+
   ctx.on('agent/created', async ({ agent, source }) => {
+    if (!modeEnabled(ctx, agent.session)) return
+    captureRoutes(agent.session, modePreset(ctx, agent.session))
     try {
       if (source !== 'startup') return
-      if (agent.session.header.origin === 'subagent') return
-      if (modePreset(ctx, agent.session) === 'glm-orchestrator') return
       if (modeOf(agent.id) !== 'daily') return
-      await selectSessionModel(ctx, agent, toSelection(loadDailyModel()))
+      await selectSessionModel(ctx, agent, selectionForMode('daily'))
     } catch (error) {
       ctx.logger?.warn?.(`role-model-config: 无法为新会话应用日常模型：${errorMessage(error)}`)
     }
