@@ -30,7 +30,7 @@ The defaults reference model routes available on the author's machine. If your D
 
 ## Requirements
 
-- DSH `0.3.0-rc.5` (declared in `engines.dsh`).
+- DSH `0.3.0-rc.5` through `0.4.0-rc.1` (declared in `engines.dsh`).
 - At least one LLM provider configured in DSH.
 - For the coding multi-role workflow, a model route for each configured executor/reviewer role.
 

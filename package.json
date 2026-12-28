@@ -1,6 +1,6 @@
 {
   "name": "dsh-role-models",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Role model configuration page and per-session daily/coding mode switch for DeepSeek Harness, with configurable main, daily, executor, and reviewer routes.",
   "license": "MIT",
   "author": "LeonKL",
@@ -21,7 +21,7 @@
   ],
   "type": "module",
   "engines": {
-    "dsh": "^0.3.0-rc.5"
+    "dsh": "^0.3.0-rc.5 || ^0.4.0-rc.1"
   },
   "exports": {
     ".": "./index.js",
