@@ -19,7 +19,7 @@
       # Reuse the legacy definition when it already supplies this preset in the same profile.
       disabled: &providedByLegacy !!js >-
         ((entry) => entry?.parent.data.some(row =>
-          row.id === 'preset-' + entry.options.config.id && row.name === entry.options.name &&
+          row.id !== entry.options.id && row.name === entry.options.name &&
           row.config?.id === entry.options.config.id && row.disabled !== true
         ))(ctx[Symbol.for('cordis.entry')])
       config:
